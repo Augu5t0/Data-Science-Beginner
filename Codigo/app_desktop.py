@@ -271,7 +271,7 @@ class App(tk.Tk):
 
     def _montar_aba_contador(self):
         frame = ttk.Frame(self.abas, padding=10)
-        self.abas.insert(6, frame, text="Contador por Área")
+        self.abas.add(frame, text="Contador por Área")
         ttk.Label(frame, text="Contador de pessoas por área", style="Secao.TLabel").pack(anchor="w")
 
         linha = ttk.Frame(frame)
