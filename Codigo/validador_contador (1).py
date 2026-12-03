@@ -612,6 +612,14 @@ def build_area_chain(gestor_start, person_map, max_depth=10):
     return chain
 
 
+def preparar_registros(pptx_dedup):
+    """Converte o DataFrame do PPT numa lista de dicionários (com os tokens
+    do nome já separados), pra find_match não precisar de iterrows()."""
+    registros = pptx_dedup.to_dict('records')
+    for row in registros:
+        row['_tokens'] = row['nome_norm'].split()
+    return registros
+
 def find_match(nome_norm, pptx_dedup):
     """Returns (row_or_None, used_initial: bool, near_miss: bool).
     near_miss=True means the match only came from the fuzzy spelling fallback
@@ -625,18 +633,24 @@ def find_match(nome_norm, pptx_dedup):
     string match that happens to lack gestor_pptx), this collects every
     candidate (exact and fuzzy) and prefers whichever one actually has
     gestor_pptx filled."""
+    # Desempenho: percorrer o DataFrame com iterrows() a cada pessoa do Fênix
+    # era o gargalo da validação inteira (centenas de milhares de iterações).
+    # Aceita uma lista de dicionários já pronta (montada uma vez só em
+    # executar_validacao) - mesmo resultado, muito mais rápido.
+    registros = preparar_registros(pptx_dedup) if isinstance(pptx_dedup, pd.DataFrame) else pptx_dedup
+
     tk = nome_norm.split()
     first = tk[0] if tk else ''
     candidates = []  # (row, used_initial, gaps)
 
-    exact = pptx_dedup[pptx_dedup.nome_norm == nome_norm]
-    for _, row in exact.iterrows():
-        candidates.append((row, False, 0))
+    for row in registros:
+        if row['nome_norm'] == nome_norm:
+            candidates.append((row, False, 0))
 
-    for _, row in pptx_dedup.iterrows():
+    for row in registros:
         if row['nome_norm'] == nome_norm:
             continue  # já coberto pelo exact acima
-        pn_tokens = row['nome_norm'].split()
+        pn_tokens = row['_tokens']
         if not pn_tokens or pn_tokens[0] != first:
             continue
         matched, used_initial, gaps = name_tokens_match(tk, pn_tokens)
@@ -664,7 +678,7 @@ def find_match(nome_norm, pptx_dedup):
     # pure character-similarity fallback and, if something is close enough,
     # surface it as a candidate to CONFIRM MANUALLY rather than trusting it.
     best_row, best_ratio = None, 0.0
-    for _, row in pptx_dedup.iterrows():
+    for row in registros:
         ratio = SequenceMatcher(None, nome_norm, row['nome_norm']).ratio()
         if ratio > best_ratio:
             best_ratio, best_row = ratio, row
@@ -705,9 +719,10 @@ def executar_validacao(caminho_pptx, caminho_fenix, caminho_saida=None):
     )
 
     # 3. compara cada pessoa do Fênix com o que foi achado no PPT
+    registros_pptx = preparar_registros(pptx_dedup)  # uma vez só, fora do loop
     results = []
     for _, r in fenix.iterrows():
-        m, used_initial, near_miss = find_match(r['nome_norm'], pptx_dedup)
+        m, used_initial, near_miss = find_match(r['nome_norm'], registros_pptx)
 
         if m is None:
             status = 'NAO ENCONTRADO NO PPTX'
@@ -1112,4 +1127,8 @@ def gerar_contador_area(caminho_fenix, nivel):
 
 
 if __name__ == "__main__":
-    pass
+    executar_validacao(
+        CAMINHO_PPTX,
+        CAMINHO_FENIX,
+        CAMINHO_SAIDA
+    )
